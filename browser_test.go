@@ -95,7 +95,16 @@ func TestBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := NewBrowser(t.Context(), v, "client", testBrowserSecret, testCallback, server.Client())
+	t.Setenv("GOALTEND_IDENTITY_ISSUER", base)
+	t.Setenv("GOALTEND_APP_ID", "app")
+	t.Setenv("GOALTEND_ENVIRONMENT", "production")
+	t.Setenv("OIDC_ISSUER", base)
+	t.Setenv("OIDC_CLIENT_ID", "client")
+	t.Setenv("OIDC_CLIENT_SECRET", testBrowserSecret)
+	oldTransport := http.DefaultTransport
+	http.DefaultTransport = server.Client().Transport
+	defer func() { http.DefaultTransport = oldTransport }()
+	b, err := NewBrowserFromEnv(t.Context(), testCallback)
 	if err != nil {
 		t.Fatal(err)
 	}

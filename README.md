@@ -1,18 +1,19 @@
 # Goaltend web authentication for Go
 
-Install the Go client with `go get github.com/Goaltend-ai/goaltendauth@v0.1.0`.
+Install the Go client with `go get github.com/Goaltend-ai/goaltendauth@v0.2.0`.
 Run the tests from this directory with `GOWORK=off go test -race ./...`
 and `GOWORK=off go vet ./...`.
 
 ## Signed requests
 
 Keep the application behind Goaltend sign-in and enable signed identity
-for its environment. Configure the permanent HTTPS portal origin,
-immutable app ID and environment from trusted deployment settings.
+for its environment. Redeploy older releases to receive the platform settings
+`GOALTEND_IDENTITY_ISSUER`, `GOALTEND_APP_ID` and `GOALTEND_ENVIRONMENT`.
+Missing settings stop startup. Keep the explicit constructors for custom transports.
 Create one verifier at startup and reuse it across requests.
 
 ```go
-verifier, err := goaltendauth.NewVerifier(issuer, appID, environment, nil)
+verifier, err := goaltendauth.NewVerifierFromEnv()
 if err != nil {
     return err
 }
@@ -36,7 +37,9 @@ including requests carrying an app cookie.
 For a web app that also needs an OpenID Connect code exchange, register
 an exact HTTPS callback for the same environment. Keep the client secret
 on the server. Create one shared browser client with
-`goaltendauth.NewBrowser(ctx, verifier, clientID, secret, callback, nil)`.
+`goaltendauth.NewBrowserFromEnv(ctx, callback)`.
+It requires the registered OIDC_ISSUER, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET.
+The registration issuer must match the platform issuer.
 Call `Start(w, r)` on a protected GET to redirect the user and
 `Finish(w, r)` on the registered GET callback. Handle errors from both
 methods by denying access. The proxy and ID token subjects must match.
