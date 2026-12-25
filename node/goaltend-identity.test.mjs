@@ -24,7 +24,7 @@ test('verified requests share a fetch and fail closed for wrong claims',async()=
     return Response.json({keys:[root]});
   });
   const good=await assertion();
-  const expected={issuer,subject:'member'};
+  const expected={issuer,subject:'member',email:'test@example.org'};
   assert.deepEqual(await Promise.all([check(good),check(good)]),[expected,expected]);
   assert.equal(calls,1);
   for (const changes of [{iss:'https://other.example'},{sub:''},{kid:'other'},{aud:'studio/staging'},{email:''},{iat:1,exp:61},{exp:2},{iat:1}])
@@ -58,7 +58,9 @@ test('Goaltend shared identity vectors',async t=>{
   t.mock.timers.enable({apis:['Date'],now:suite.Now*1000});
   for (const tc of suite.Cases) {
     const check=verifier(env,async()=>Response.json({keys:suite.Keys.slice(0,tc.KeyCount)}));
-    assert.equal(Boolean(await check({'x-goaltend-identity':tc.Token})),tc.Accept,tc.Name);
+    const result = await check({'x-goaltend-identity':tc.Token});
+    const e = tc.Expected;
+    assert.deepEqual(result,tc.Accept ? {issuer:e.Issuer,subject:e.Subject,email:e.Email} : null,tc.Name);
   }
 });
 

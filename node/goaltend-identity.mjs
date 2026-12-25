@@ -46,7 +46,7 @@ export function verifier(env, request = fetch) {
           p.aud !== audience || !present(p.sub) || !present(p.email) ||
           !Number.isSafeInteger(p.iat) || !Number.isSafeInteger(p.exp) ||
           p.exp - p.iat !== 60 || p.iat > Math.floor(Date.now()/1000)) return null;
-      return {issuer, subject:p.sub};
+      return {issuer, subject:p.sub,email:p.email};
     } catch {
       return null;
     }

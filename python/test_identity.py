@@ -1,4 +1,6 @@
 import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
 import unittest
 from datetime import datetime, timezone
 from http.client import HTTPMessage
@@ -33,7 +35,10 @@ class TestIdentity(unittest.TestCase):
         for case in SUITE["Cases"]:
             with self.subTest(case=case["Name"]):
                 fetch.return_value = jwks(case["KeyCount"])
-                self.assertEqual(bool(Verifier(ENV).verify(headers(case))), case["Accept"])
+                expected = case["Expected"]
+                self.assertEqual(Verifier(ENV).verify(headers(case)),
+                                 (expected["Issuer"], expected["Subject"], expected["Email"])
+                                 if case["Accept"] else None)
 
     @patch("goaltend_identity.time.monotonic")
     @patch("goaltend_identity._fetch")
@@ -64,3 +69,30 @@ class TestIdentity(unittest.TestCase):
         first["X-Goaltend-Identity"] = SUITE["Cases"][0]["Token"]
         self.assertIsNone(Verifier(ENV).verify(first))
         self.assertIsNone(Verifier(ENV).verify(HTTPMessage()))
+
+    @patch("goaltend_identity._fetch")
+    def test_cached_request_during_refresh(self, fetch):
+        started, release = threading.Event(), threading.Event()
+
+        def slow_fetch(origin):
+            started.set()
+            release.wait(5)
+            return jwks(2)
+
+        v = Verifier(ENV)
+        fetch.return_value = jwks(1)
+        first, last = headers(SUITE["Cases"][0]), headers(SUITE["Cases"][-1])
+        self.assertTrue(v.verify(first))
+        v._retry = 0
+        fetch.side_effect = slow_fetch
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            try:
+                refresh = pool.submit(v.verify, last)
+                self.assertTrue(started.wait(2))
+                waiter = pool.submit(v.verify, last)
+                self.assertTrue(pool.submit(v.verify, first).result(timeout=2))
+            finally:
+                release.set()
+            self.assertTrue(refresh.result())
+            self.assertTrue(waiter.result())
+        self.assertEqual(fetch.call_count, 2)

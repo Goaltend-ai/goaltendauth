@@ -57,13 +57,16 @@ expired caches deny access if the portal cannot supply replacements.
 
 ## Node and Python ingress verification
 
-Install the local package from the same release with `npm install ./node`
+Neither client is published to a package registry. Pin a tagged checkout
+of this repository as a git submodule and commit its exact revision.
+Use its node/ or python/ path from the consuming build. From this checkout
+install the local package with `npm install ./node`
 or `python -m pip install ./python`. Both use GOALTEND_IDENTITY_ISSUER,
 GOALTEND_APP_ID and GOALTEND_ENVIRONMENT. Create one verifier at startup.
 Deny the request if verification fails. Apply app permissions to the
 verified issuer and subject together.
 
-Node 22+ with an IncomingMessage:
+Node 22+ requires the plain IncomingMessage.headers object, not Fetch Headers.
 
 ```js
 import { verifier } from '@goaltend/identity';
@@ -76,7 +79,7 @@ async function handle(req, res) {
 }
 ```
 
-Python 3.10+ with BaseHTTPRequestHandler:
+Python 3.10+ requires HTTPMessage headers with get_all, as used by BaseHTTPRequestHandler.
 
 ```python
 import os
@@ -88,7 +91,7 @@ def handle_request(handler):
     identity = verifier.verify(handler.headers)
     if identity is None:
         return handler.send_error(401)
-    issuer, subject = identity
+    issuer, subject, email = identity
     # Check access here.
 ```
 

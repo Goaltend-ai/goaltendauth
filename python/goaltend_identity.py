@@ -37,7 +37,8 @@ class Verifier:
             raise ValueError("Invalid Goaltend identity settings")
         self.issuer = issuer
         self.audience = "/".join(audience)
-        self._lock = threading.Lock()
+        self._lock = threading.Condition()
+        self._refreshing = False
         self._keys = {}
         self._expires = self._retry = 0
 
@@ -48,28 +49,41 @@ class Verifier:
                 return self._keys[kid]
             if now < self._retry:
                 return None
-            try:
-                body = _fetch(self.issuer)
-                if len(body) > 65536:
-                    return None
-                keys = json.loads(body)["keys"]
-                if not isinstance(keys, list) or not 1 <= len(keys) <= 128:
-                    return None
-                result = {}
-                for k in keys:
-                    if (not isinstance(k, dict) or not _present(k.get("kid")) or
-                            k["kid"] in result or "d" in k or k["kty"] != "OKP" or
-                            k["crv"] != "Ed25519" or k["use"] != "sig" or k["alg"] != "EdDSA"):
-                        return None
-                    result[k["kid"]] = jwt.PyJWK.from_dict(k).key
-                self._keys = result
-                self._expires = time.monotonic() + 3600
-                return result.get(kid)
-            finally:
+            if self._refreshing:
+                self._lock.wait_for(lambda: not self._refreshing, timeout=5)
+                return self._keys.get(kid) if time.monotonic() < self._expires else None
+            self._refreshing = True
+        try:
+            result = self._load_keys()
+            with self._lock:
+                if result:
+                    self._keys = result
+                    self._expires = time.monotonic() + 3600
+                    return result.get(kid)
+        finally:
+            with self._lock:
                 self._retry = time.monotonic() + 5
+                self._refreshing = False
+                self._lock.notify_all()
+
+    def _load_keys(self):
+        body = _fetch(self.issuer)
+        if len(body) > 65536:
+            return None
+        keys = json.loads(body)["keys"]
+        if not isinstance(keys, list) or not 1 <= len(keys) <= 128:
+            return None
+        result = {}
+        for k in keys:
+            if (not isinstance(k, dict) or not _present(k.get("kid")) or
+                    k["kid"] in result or "d" in k or k["kty"] != "OKP" or
+                    k["crv"] != "Ed25519" or k["use"] != "sig" or k["alg"] != "EdDSA"):
+                return None
+            result[k["kid"]] = jwt.PyJWK.from_dict(k).key
+        return result
 
     def verify(self, headers):
-        """Accept HTTPMessage headers. Return (issuer, subject) or None."""
+        """Accept HTTPMessage headers. Return (issuer, subject, email) or None."""
         values = headers.get_all("X-Goaltend-Identity", [])
         if len(values) != 1 or len(values[0]) > 8192 or "," in values[0]:
             return None
@@ -92,7 +106,7 @@ class Verifier:
                     or type(p["iat"]) is not int or type(p["exp"]) is not int
                     or p["exp"] - p["iat"] != 60):
                 return None
-            return self.issuer, p["sub"]
+            return self.issuer, p["sub"], p["email"]
         except Exception:
             # Invalid assertions and unavailable keys both deny access.
             return None

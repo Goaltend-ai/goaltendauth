@@ -16,6 +16,7 @@ type vector struct {
 	Name, Token string
 	Accept      bool
 	KeyCount    int
+	Expected    *Identity
 }
 type suite struct {
 	Now   int64
@@ -33,7 +34,11 @@ func TestSharedVectors(t *testing.T) {
 		k, next := headerKey(t), headerKey(t)
 		s.Keys = []jose.JSONWebKey{headerJWK(k), headerJWK(next)}
 		add := func(name, token string, accept bool, n int) {
-			s.Cases = append(s.Cases, vector{name, token, accept, n})
+			var expected *Identity
+			if accept {
+				expected = &Identity{issuer, "member", "member@example.org"}
+			}
+			s.Cases = append(s.Cases, vector{name, token, accept, n, expected})
 		}
 		sign := func(base, aud string, offset int64) string {
 			token, err := testAssertion(k, base, aud, "member", "member@example.org", time.Unix(s.Now+offset, 0))
@@ -52,25 +57,58 @@ func TestSharedVectors(t *testing.T) {
 		add("future", sign(issuer, audience, 1), false, 1)
 		parts := strings.Split(valid, ".")
 		raw, _ := base64.RawURLEncoding.DecodeString(parts[1])
-		var claims map[string]any
-		if err := json.Unmarshal(raw, &claims); err != nil {
-			t.Fatal(err)
+		variant := func(name, typ string, embedded bool, changes map[string]any) {
+			var c map[string]any
+			if err := json.Unmarshal(raw, &c); err != nil {
+				t.Fatal(err)
+			}
+			for field, value := range changes {
+				if value == nil {
+					delete(c, field)
+				} else {
+					c[field] = value
+				}
+			}
+			opts := new(jose.SignerOptions).WithHeader("kid", s.Keys[0].KeyID)
+			if typ != "" {
+				opts.WithType(jose.ContentType(typ))
+			}
+			if embedded {
+				opts.WithHeader("jwk", s.Keys[0])
+			}
+			signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.EdDSA, Key: k}, opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			payload, err := json.Marshal(c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			j, err := signer.Sign(payload)
+			if err != nil {
+				t.Fatal(err)
+			}
+			compact, err := j.CompactSerialize()
+			if err != nil {
+				t.Fatal(err)
+			}
+			add(name, compact, false, 1)
+			if name == "embedded key" {
+				add("noncompact", j.FullSerialize(), false, 1)
+			}
 		}
-		claims["exp"] = s.Now + 59
-		signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.EdDSA, Key: k}, new(jose.SignerOptions).WithType("JWT").WithHeader("kid", s.Keys[0].KeyID))
-		if err != nil {
-			t.Fatal(err)
-		}
-		raw, _ = json.Marshal(claims)
-		j, err := signer.Sign(raw)
-		if err != nil {
-			t.Fatal(err)
-		}
-		short, err := j.CompactSerialize()
-		if err != nil {
-			t.Fatal(err)
-		}
-		add("short lifetime", short, false, 1)
+		variant("short lifetime", "JWT", false, map[string]any{"exp": s.Now + 59})
+		variant("different key claim", "JWT", false, map[string]any{"kid": "different"})
+		variant("missing type", "", false, nil)
+		variant("wrong type", "other", false, nil)
+		variant("array audience", "JWT", false, map[string]any{"aud": []string{audience}})
+		variant("fractional times", "JWT", false, map[string]any{"iat": float64(s.Now) - 0.5, "exp": float64(s.Now) + 59.5})
+		variant("string times", "JWT", false, map[string]any{"iat": "1800000000", "exp": "1800000060"})
+		variant("blank subject", "JWT", false, map[string]any{"sub": " "})
+		variant("blank email", "JWT", false, map[string]any{"email": " "})
+		variant("missing email", "JWT", false, map[string]any{"email": nil})
+		variant("embedded key", "JWT", true, nil)
+		add("noncompact valid claims", valid+".extra", false, 1)
 		sig, _ := base64.RawURLEncoding.DecodeString(parts[2])
 		sig[0] ^= 1
 		add("signature mismatch", parts[0]+"."+parts[1]+"."+base64.RawURLEncoding.EncodeToString(sig), false, 1)
@@ -93,7 +131,7 @@ func TestSharedVectors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = json.Unmarshal(data, &s); err != nil || len(s.Cases) < 11 {
+	if err = json.Unmarshal(data, &s); err != nil || len(s.Cases) < 23 {
 		t.Fatal("invalid fixture")
 	}
 	for _, tc := range s.Cases {
@@ -111,7 +149,10 @@ func TestSharedVectors(t *testing.T) {
 			v.now = func() time.Time { return time.Unix(s.Now, 0) }
 			req := httptest.NewRequest("GET", "/", nil)
 			req.Header.Set("X-Goaltend-Identity", tc.Token)
-			_, err = v.Verify(req)
+			got, err := v.Verify(req)
+			if tc.Accept && (tc.Expected == nil || got != *tc.Expected) {
+				t.Fatal("unexpected identity")
+			}
 			if (err == nil) != tc.Accept {
 				t.Fatal("unexpected result")
 			}
