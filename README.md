@@ -54,3 +54,45 @@ session. Keep cookies, callback query strings and credentials out of logs.
 During portal outages, the verifier can continue verifying fresh assertions
 with cached keys for up to one hour from retrieval. Missing keys and
 expired caches deny access if the portal cannot supply replacements.
+
+## Node and Python ingress verification
+
+Install the local package from the same release with `npm install ./node`
+or `python -m pip install ./python`. Both use GOALTEND_IDENTITY_ISSUER,
+GOALTEND_APP_ID and GOALTEND_ENVIRONMENT. Create one verifier at startup.
+Deny the request if verification fails. Apply app permissions to the
+verified issuer and subject together.
+
+Node 22+ with an IncomingMessage:
+
+```js
+import { verifier } from '@goaltend/identity';
+const verify = verifier(process.env);
+
+async function handle(req, res) {
+  const identity = await verify(req.headers);
+  if (!identity) return res.writeHead(401).end();
+  // Check access for identity.issuer and identity.subject here.
+}
+```
+
+Python 3.10+ with BaseHTTPRequestHandler:
+
+```python
+import os
+from goaltend_identity import Verifier
+
+verifier = Verifier(os.environ)
+
+def handle_request(handler):
+    identity = verifier.verify(handler.headers)
+    if identity is None:
+        return handler.send_error(401)
+    issuer, subject = identity
+    # Check access here.
+```
+
+All three test suites read testdata/identity.json. The Go test generates
+synthetic assertions with ephemeral signing keys. To replace the public
+fixtures run `GENERATE_IDENTITY_FIXTURES=1 go test -run TestSharedVectors`.
+Run all three suites after regeneration.

@@ -1,0 +1,131 @@
+package goaltendauth
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"github.com/go-jose/go-jose/v4"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
+
+type vector struct {
+	Name, Token string
+	Accept      bool
+	KeyCount    int
+}
+type suite struct {
+	Now   int64
+	Keys  []jose.JSONWebKey
+	Cases []vector
+}
+
+// Generate only public fixtures. Signing keys live only during this test.
+func TestSharedVectors(t *testing.T) {
+	const path = "testdata/identity.json"
+	const issuer = "https://portal.example"
+	var s suite
+	if os.Getenv("GENERATE_IDENTITY_FIXTURES") == "1" {
+		s.Now = 1800000000
+		k, next := headerKey(t), headerKey(t)
+		s.Keys = []jose.JSONWebKey{headerJWK(k), headerJWK(next)}
+		add := func(name, token string, accept bool, n int) {
+			s.Cases = append(s.Cases, vector{name, token, accept, n})
+		}
+		sign := func(base, aud string, offset int64) string {
+			token, err := testAssertion(k, base, aud, "member", "member@example.org", time.Unix(s.Now+offset, 0))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return token
+		}
+		const audience = "studio/production"
+		valid := sign(issuer, audience, 0)
+		add("valid", valid, true, 1)
+		add("wrong app", sign(issuer, "other/production", 0), false, 1)
+		add("wrong environment", sign(issuer, "studio/staging", 0), false, 1)
+		add("wrong issuer", sign("https://other.example", audience, 0), false, 1)
+		add("expired", sign(issuer, audience, -60), false, 1)
+		add("future", sign(issuer, audience, 1), false, 1)
+		parts := strings.Split(valid, ".")
+		raw, _ := base64.RawURLEncoding.DecodeString(parts[1])
+		var claims map[string]any
+		if err := json.Unmarshal(raw, &claims); err != nil {
+			t.Fatal(err)
+		}
+		claims["exp"] = s.Now + 59
+		signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.EdDSA, Key: k}, new(jose.SignerOptions).WithType("JWT").WithHeader("kid", s.Keys[0].KeyID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ = json.Marshal(claims)
+		j, err := signer.Sign(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		short, err := j.CompactSerialize()
+		if err != nil {
+			t.Fatal(err)
+		}
+		add("short lifetime", short, false, 1)
+		sig, _ := base64.RawURLEncoding.DecodeString(parts[2])
+		sig[0] ^= 1
+		add("signature mismatch", parts[0]+"."+parts[1]+"."+base64.RawURLEncoding.EncodeToString(sig), false, 1)
+		add("wrong algorithm", base64.RawURLEncoding.EncodeToString([]byte(`{"typ":"JWT","alg":"RS256","kid":"`+s.Keys[0].KeyID+`"}`))+"."+parts[1]+"."+parts[2], false, 1)
+		rotated, err := testAssertion(next, issuer, audience, "member", "member@example.org", time.Unix(s.Now, 0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		add("unknown key", rotated, false, 1)
+		add("published key", rotated, true, 2)
+		data, err := json.MarshalIndent(s, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(path, data, 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = json.Unmarshal(data, &s); err != nil || len(s.Cases) < 11 {
+		t.Fatal("invalid fixture")
+	}
+	for _, tc := range s.Cases {
+		t.Run(tc.Name, func(t *testing.T) {
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				json.NewEncoder(w).Encode(jose.JSONWebKeySet{Keys: s.Keys[:tc.KeyCount]})
+			}))
+			defer server.Close()
+			client := server.Client()
+			client.Transport = vectorTransport{client.Transport, strings.TrimPrefix(server.URL, "https://")}
+			v, err := NewVerifier(issuer, "studio", "production", client)
+			if err != nil {
+				t.Fatal(err)
+			}
+			v.now = func() time.Time { return time.Unix(s.Now, 0) }
+			req := httptest.NewRequest("GET", "/", nil)
+			req.Header.Set("X-Goaltend-Identity", tc.Token)
+			_, err = v.Verify(req)
+			if (err == nil) != tc.Accept {
+				t.Fatal("unexpected result")
+			}
+		})
+	}
+}
+
+type vectorTransport struct {
+	http.RoundTripper
+	host string
+}
+
+func (v vectorTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	c := r.Clone(r.Context())
+	c.URL.Host = v.host
+	return v.RoundTripper.RoundTrip(c)
+}

@@ -1,4 +1,4 @@
-name: Go client
+name: Identity clients
 on: [push, pull_request]
 permissions:
   contents: read
@@ -24,3 +24,10 @@ jobs:
           go vet ./...
           go test -race -count=1 ./...
           git diff --exit-code -- go.mod go.sum
+      - name: Test Node and Python against the same Go fixtures
+        run: |
+          npm ci --ignore-scripts --prefix node
+          npm test --prefix node
+          python3 -m venv "$RUNNER_TEMP/identity"
+          "$RUNNER_TEMP/identity/bin/python" -m pip install ./python
+          "$RUNNER_TEMP/identity/bin/python" -m unittest discover -s python
