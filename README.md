@@ -1,6 +1,6 @@
-# Goaltend web authentication for Go
+# Goaltend web authentication
 
-Install the Go client with `go get github.com/Goaltend-ai/goaltendauth@v0.2.0`.
+Install the Go client with `go get github.com/Goaltend-ai/goaltendauth@v0.5.0`.
 Run the tests from this directory with `GOWORK=off go test -race ./...`
 and `GOWORK=off go vet ./...`.
 
@@ -17,14 +17,9 @@ verifier, err := goaltendauth.NewVerifierFromEnv()
 if err != nil {
     return err
 }
-mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
-    id, err := verifier.Verify(r)
-    if err != nil {
-        http.Error(w, "Sign-in required", http.StatusUnauthorized)
-        return
-    }
+mux.Handle("/", verifier.Protect(func(w http.ResponseWriter, r *http.Request, id goaltendauth.Identity) {
     serveAccount(w, r, id.Issuer, id.Subject)
-})
+}))
 ```
 
 Use the issuer and subject together to look up the account. Email is
