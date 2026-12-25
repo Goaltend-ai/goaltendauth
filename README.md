@@ -100,7 +100,7 @@ synthetic assertions with ephemeral signing keys. To replace the public
 fixtures run `GENERATE_IDENTITY_FIXTURES=1 go test -run TestSharedVectors`.
 Run all three suites after regeneration.
 
-## Machine requests (unreleased)
+## Machine requests (v0.4.0)
 
 Use the same environment settings and key cache as for users. Check the
 original request before a router rewrites its path. The method and raw
@@ -112,6 +112,13 @@ no rights. On a machine route, deny access if verification fails.
 | Go | `verifier.VerifyService(r)` | `Service{Issuer, Subject}`, nil error |
 | Node | `await check.verifyService(req.headers, req.method, req.url)` where `check = verifier(process.env)` | `{issuer, subject}` |
 | Python | `verifier.verify_service(self.headers, self.command, self.path)` on a BaseHTTPRequestHandler | `(issuer, subject)` |
+
+Only GET and POST are supported. The path before the query must be at most
+200 bytes and match `^(/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)+$`. The platform
+also reserves paths beginning with `/_goaltend`. The rules are maintained
+separately. When changing the grammar, update all three verifiers, the
+shared cases and Goaltend's `TestServiceGrantVerifierPaths` in
+`internal/store/service_grants_test.go` together.
 
 Only accept a single X-Goaltend-Service-Identity header. Mixed user and
 machine headers fail verification. Map the verified issuer and machine
