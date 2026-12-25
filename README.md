@@ -140,3 +140,10 @@ The wrapper answers GET `/_goaltend/identity-check` with 204 only for a verified
 The reserved subject cannot enter the private handler or be returned by
 the ordinary user verifier. A successful check covers this handler only.
 Test all other routes, including upgrades and alternate methods.
+
+For FastAPI and Starlette, implement these rules in ASGI middleware before
+routing. Preserve duplicate headers and keep blocking key fetches off the
+event loop. Verify every private request, answer the reserved GET only for
+the verified probe, and reject that subject on every other path. The Python
+`protect` decorator targets BaseHTTPRequestHandler. The public `verify`
+method rejects probes, so use `verify_probe(headers)` only on the reserved GET.

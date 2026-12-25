@@ -50,6 +50,18 @@ func TestSharedVectors(t *testing.T) {
 		const audience = "studio/production"
 		valid := sign(issuer, audience, 0)
 		add("valid", valid, true, 1)
+		for _, probe := range []struct {
+			name, aud string
+			offset    int64
+		}{
+			{"deployment probe", audience, 0}, {"wrong audience probe", "studio/staging", 0}, {"expired probe", audience, -300},
+		} {
+			token, err := testAssertion(k, issuer, probe.aud, probeSubject, "identity-check@example.invalid", time.Unix(s.Now+probe.offset, 0))
+			if err != nil {
+				t.Fatal(err)
+			}
+			add(probe.name, token, false, 1)
+		}
 		add("wrong app", sign(issuer, "other/production", 0), false, 1)
 		add("wrong environment", sign(issuer, "studio/staging", 0), false, 1)
 		add("wrong issuer", sign("https://other.example", audience, 0), false, 1)
@@ -150,6 +162,17 @@ func TestSharedVectors(t *testing.T) {
 			req := httptest.NewRequest("GET", "/", nil)
 			req.Header.Set("X-Goaltend-Identity", tc.Token)
 			got, err := v.Verify(req)
+			check := httptest.NewRequest("GET", checkPath, nil)
+			check.Header = req.Header.Clone()
+			w := httptest.NewRecorder()
+			v.Protect(func(http.ResponseWriter, *http.Request, Identity) { t.Fatal("probe reached app") }).ServeHTTP(w, check)
+			want := 401
+			if tc.Name == "deployment probe" {
+				want = 204
+			}
+			if w.Code != want {
+				t.Fatal(w.Code)
+			}
 			serviceReq := httptest.NewRequest("POST", "/metrics", nil)
 			serviceReq.Header.Set("X-Goaltend-Service-Identity", tc.Token)
 			if _, e := v.VerifyService(serviceReq); e == nil {

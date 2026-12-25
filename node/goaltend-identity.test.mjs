@@ -60,6 +60,11 @@ test('Goaltend shared identity vectors',async t=>{
     const check=verifier(env,async()=>Response.json({keys:suite.Keys.slice(0,tc.KeyCount)}));
     const result = await check({'x-goaltend-identity':tc.Token});
     assert.equal(await check.verifyService({'x-goaltend-service-identity':tc.Token}, 'POST', '/metrics'), null, tc.Name);
+    const res={end(){}};
+    await check.protect(()=>assert.fail('probe reached app'))({
+      url:'/_goaltend/identity-check',method:'GET',headers:{'x-goaltend-identity':tc.Token}
+    },res);
+    assert.equal(res.statusCode,tc.Name==='deployment probe'?204:401,tc.Name);
     const e = tc.Expected;
     assert.deepEqual(result,tc.Accept ? {issuer:e.Issuer,subject:e.Subject,email:e.Email} : null,tc.Name);
   }

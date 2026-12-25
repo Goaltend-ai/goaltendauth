@@ -91,6 +91,11 @@ class Verifier:
         user = self._verify(headers, False)
         return user if user and user[1] != _PROBE else None
 
+    def verify_probe(self, headers):
+        """For GET /_goaltend/identity-check only. Never returns a user."""
+        user = self._verify(headers, False)
+        return bool(user and user[1] == _PROBE)
+
     def protect(self, handler):
         """Wrap a BaseHTTPRequestHandler method taking (request, identity)."""
         def protected(request):

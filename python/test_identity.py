@@ -5,7 +5,7 @@ import unittest
 from datetime import datetime, timezone
 from http.client import HTTPMessage
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from goaltend_identity import Verifier
 
@@ -38,6 +38,14 @@ class TestIdentity(unittest.TestCase):
                 machine = HTTPMessage()
                 machine["X-Goaltend-Service-Identity"] = case["Token"]
                 self.assertIsNone(Verifier(ENV).verify_service(machine, "POST", "/metrics"))
+                request = Mock(path="/_goaltend/identity-check", command="GET", headers=headers(case))
+                self.assertEqual(Verifier(ENV).verify_probe(headers(case)),
+                                 case["Name"] == "deployment probe")
+                handler = Mock()
+                Verifier(ENV).protect(handler)(request)
+                handler.assert_not_called()
+                request.send_response.assert_called_once_with(
+                    204 if case["Name"] == "deployment probe" else 401)
                 expected = case["Expected"]
                 self.assertEqual(Verifier(ENV).verify(headers(case)),
                                  (expected["Issuer"], expected["Subject"], expected["Email"])
@@ -120,7 +128,6 @@ class TestIdentity(unittest.TestCase):
 
 class TestProtected(unittest.TestCase):
     def test_dispatch(self):
-        from unittest.mock import Mock
         verifier = Verifier(ENV)
         path = "/_goaltend/identity-check"
         probe = ("issuer", "urn:goaltend:identity-check", "check@example.invalid")
