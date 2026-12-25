@@ -99,3 +99,24 @@ All three test suites read testdata/identity.json. The Go test generates
 synthetic assertions with ephemeral signing keys. To replace the public
 fixtures run `GENERATE_IDENTITY_FIXTURES=1 go test -run TestSharedVectors`.
 Run all three suites after regeneration.
+
+## Machine requests (unreleased)
+
+Use the same environment settings and key cache as for users. Check the
+original request before a router rewrites its path. The method and raw
+request target must come from the HTTP server. Query parameters confer
+no rights. On a machine route, deny access if verification fails.
+
+| Client | Call | Success |
+| --- | --- | --- |
+| Go | `verifier.VerifyService(r)` | `Service{Issuer, Subject}`, nil error |
+| Node | `await check.verifyService(req.headers, req.method, req.url)` where `check = verifier(process.env)` | `{issuer, subject}` |
+| Python | `verifier.verify_service(self.headers, self.command, self.path)` on a BaseHTTPRequestHandler | `(issuer, subject)` |
+
+Only accept a single X-Goaltend-Service-Identity header. Mixed user and
+machine headers fail verification. Map the verified issuer and machine
+subject to an enrolled host and check the operation and resource against
+that host. Do not use the host name supplied in a report for authorization.
+
+The three suites consume `testdata/service.json`. To replace the public
+fixtures, run `GENERATE_SERVICE_FIXTURES=1 go test -run '^TestServiceVectors$'`.

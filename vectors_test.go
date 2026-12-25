@@ -150,6 +150,11 @@ func TestSharedVectors(t *testing.T) {
 			req := httptest.NewRequest("GET", "/", nil)
 			req.Header.Set("X-Goaltend-Identity", tc.Token)
 			got, err := v.Verify(req)
+			serviceReq := httptest.NewRequest("POST", "/metrics", nil)
+			serviceReq.Header.Set("X-Goaltend-Service-Identity", tc.Token)
+			if _, e := v.VerifyService(serviceReq); e == nil {
+				t.Fatal("accepted user as machine")
+			}
 			if tc.Accept && (tc.Expected == nil || got != *tc.Expected) {
 				t.Fatal("unexpected identity")
 			}

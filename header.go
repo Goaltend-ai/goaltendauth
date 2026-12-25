@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -57,49 +58,88 @@ func NewVerifier(issuer, appID, environment string, client *http.Client) (*Verif
 // Verify authenticates exactly one X-Goaltend-Identity assertion.
 // Callers must deny access on error, even if a plain email header is present.
 func (v *Verifier) Verify(r *http.Request) (Identity, error) {
-	if v == nil || v.client == nil || r == nil {
+	c, err := v.verify(r, "X-Goaltend-Identity", "X-Goaltend-Service-Identity", "JWT")
+	var email string
+	if err != nil || c.Principal != nil || json.Unmarshal(c.Email, &email) != nil || strings.TrimSpace(email) == "" {
 		return Identity{}, errAssertion
 	}
-	values := r.Header.Values("X-Goaltend-Identity")
+	return Identity{Issuer: c.Iss, Subject: c.Sub, Email: email}, nil
+}
+
+// Service identifies a machine. It has no human email or session.
+type Service struct{ Issuer, Subject string }
+
+var servicePath = regexp.MustCompile(`^(/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)+$`)
+
+// VerifyService verifies the original request before any routing rewrites.
+func (v *Verifier) VerifyService(r *http.Request) (Service, error) {
+	if r == nil || r.URL == nil || (r.Method != "GET" && r.Method != "POST") {
+		return Service{}, errAssertion
+	}
+	path, _, _ := strings.Cut(r.RequestURI, "?")
+	if path != r.URL.Path || len(path) > 200 || !servicePath.MatchString(path) {
+		return Service{}, errAssertion
+	}
+	c, err := v.verify(r, "X-Goaltend-Service-Identity", "X-Goaltend-Identity", "goaltend-service+jwt")
+	var principal string
+	if err != nil || c.Email != nil || json.Unmarshal(c.Principal, &principal) != nil || principal != "machine" || c.Method != r.Method || c.Path != path {
+		return Service{}, errAssertion
+	}
+	return Service{Issuer: c.Iss, Subject: c.Sub}, nil
+}
+
+type claims struct {
+	Iss       string          `json:"iss"`
+	Aud       string          `json:"aud"`
+	Sub       string          `json:"sub"`
+	Email     json.RawMessage `json:"email"`
+	Principal json.RawMessage `json:"principal_type"`
+	Method    string          `json:"method"`
+	Path      string          `json:"path"`
+	Kid       string          `json:"kid"`
+	Iat       *int64          `json:"iat"`
+	Exp       *int64          `json:"exp"`
+}
+
+func (v *Verifier) verify(r *http.Request, header, other, typ string) (claims, error) {
+	if v == nil || v.client == nil || r == nil {
+		return claims{}, errAssertion
+	}
+	if len(r.Header.Values(other)) != 0 {
+		return claims{}, errAssertion
+	}
+	values := r.Header.Values(header)
 	if len(values) != 1 || len(values[0]) > 8192 {
-		return Identity{}, errAssertion
+		return claims{}, errAssertion
 	}
 	token, err := jose.ParseSignedCompact(values[0], []jose.SignatureAlgorithm{jose.EdDSA})
 	if err != nil || len(token.Signatures) != 1 {
-		return Identity{}, errAssertion
+		return claims{}, errAssertion
 	}
 	h := token.Signatures[0].Protected
-	if strings.TrimSpace(h.KeyID) == "" || h.ExtraHeaders[jose.HeaderType] != "JWT" || h.JSONWebKey != nil {
-		return Identity{}, errAssertion
+	if strings.TrimSpace(h.KeyID) == "" || h.ExtraHeaders[jose.HeaderType] != typ || h.JSONWebKey != nil {
+		return claims{}, errAssertion
 	}
 	key := v.key(r.Context(), h.KeyID)
 	if key == nil {
-		return Identity{}, errAssertion
+		return claims{}, errAssertion
 	}
 	raw, err := token.Verify(key)
 	if err != nil {
-		return Identity{}, errAssertion
+		return claims{}, errAssertion
 	}
-	var c struct {
-		Iss   string `json:"iss"`
-		Aud   string `json:"aud"`
-		Sub   string `json:"sub"`
-		Email string `json:"email"`
-		Kid   string `json:"kid"`
-		Iat   *int64 `json:"iat"`
-		Exp   *int64 `json:"exp"`
-	}
+	var c claims
 	if json.Unmarshal(raw, &c) != nil || c.Kid != h.KeyID ||
 		c.Iss != v.issuer || c.Aud != v.appID+"/"+v.environment ||
-		strings.TrimSpace(c.Sub) == "" || strings.TrimSpace(c.Email) == "" ||
+		strings.TrimSpace(c.Sub) == "" ||
 		c.Iat == nil || c.Exp == nil {
-		return Identity{}, errAssertion
+		return claims{}, errAssertion
 	}
 	now := v.now().Unix()
 	if *c.Iat > now || *c.Exp <= now || *c.Exp-*c.Iat != 60 {
-		return Identity{}, errAssertion
+		return claims{}, errAssertion
 	}
-	return Identity{Issuer: c.Iss, Subject: c.Sub, Email: c.Email}, nil
+	return c, nil
 }
 
 // Cache misses share a single bounded refresh. Fresh keys remain available

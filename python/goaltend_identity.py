@@ -1,5 +1,6 @@
 """Verify Goaltend ingress assertions. Reuse one Verifier per app environment."""
 import json
+import re
 import threading
 import time
 from http.client import HTTPSConnection
@@ -84,14 +85,29 @@ class Verifier:
 
     def verify(self, headers):
         """Accept HTTPMessage headers. Return (issuer, subject, email) or None."""
-        values = headers.get_all("X-Goaltend-Identity", [])
+        return self._verify(headers, False)
+
+    def verify_service(self, headers, method, raw_target):
+        """Return (issuer, machine subject) or None, using the original HTTP target."""
+        if method not in ("GET", "POST") or not isinstance(raw_target, str):
+            return None
+        path = raw_target.partition("?")[0]
+        if len(path) > 200 or not re.fullmatch(r"(/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)+", path):
+            return None
+        return self._verify(headers, True, method, path)
+
+    def _verify(self, headers, service, method=None, path=None):
+        human, machine = "X-Goaltend-Identity", "X-Goaltend-Service-Identity"
+        if headers.get_all(human if service else machine, []):
+            return None
+        values = headers.get_all(machine if service else human, [])
         if len(values) != 1 or len(values[0]) > 8192 or "," in values[0]:
             return None
         token = values[0]
         try:
             h = jwt.get_unverified_header(token)
             kid = h.get("kid")
-            if (not _present(kid) or h.get("typ") != "JWT" or h.get("alg") != "EdDSA"
+            if (not _present(kid) or h.get("typ") != ("goaltend-service+jwt" if service else "JWT") or h.get("alg") != "EdDSA"
                     or any(field in h for field in ("jku", "jwk", "x5u", "crit"))):
                 return None
             key = self._key(kid)
@@ -100,11 +116,18 @@ class Verifier:
             p = jwt.decode(token, key, algorithms=["EdDSA"], issuer=self.issuer,
                            audience=self.audience, options={
                                "strict_aud": True,
-                               "require": ["iat", "exp", "kid", "sub", "email"],
+                               "require": ["iat", "exp", "kid", "sub"],
                            })
-            if (p["kid"] != kid or not _present(p["sub"]) or not _present(p["email"])
+            if (p["kid"] != kid or not _present(p["sub"])
                     or type(p["iat"]) is not int or type(p["exp"]) is not int
                     or p["exp"] - p["iat"] != 60):
+                return None
+            if service:
+                if (p.get("principal_type") != "machine" or "email" in p or
+                        p.get("method") != method or p.get("path") != path):
+                    return None
+                return self.issuer, p["sub"]
+            if "principal_type" in p or not _present(p.get("email")):
                 return None
             return self.issuer, p["sub"], p["email"]
         except Exception:

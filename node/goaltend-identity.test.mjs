@@ -59,6 +59,7 @@ test('Goaltend shared identity vectors',async t=>{
   for (const tc of suite.Cases) {
     const check=verifier(env,async()=>Response.json({keys:suite.Keys.slice(0,tc.KeyCount)}));
     const result = await check({'x-goaltend-identity':tc.Token});
+    assert.equal(await check.verifyService({'x-goaltend-service-identity':tc.Token}, 'POST', '/metrics'), null, tc.Name);
     const e = tc.Expected;
     assert.deepEqual(result,tc.Accept ? {issuer:e.Issuer,subject:e.Subject,email:e.Email} : null,tc.Name);
   }
@@ -70,5 +71,20 @@ test('limits key response bytes and count', async()=>{
   for (const body of [{keys:[root], padding:'x'.repeat(65536)}, {keys:[root,...many]}]) {
     const check = verifier(env, async()=>Response.json(body));
     assert.equal(await check(good), null);
+  }
+});
+
+test('shared machine vectors and distinct identity types', async t => {
+  const {readFile} = await import('node:fs/promises');
+  const suite = JSON.parse(await readFile(new URL('../testdata/service.json', import.meta.url)));
+  t.mock.timers.enable({apis:['Date'], now:suite.Now*1000});
+  for (const tc of suite.Cases) {
+    const check = verifier(env, async () => Response.json({keys:suite.Keys.slice(0,tc.KeyCount)}));
+    const headers = {'x-goaltend-service-identity':tc.Token};
+    const user = {'x-goaltend-identity':tc.Token};
+    const result = await check.verifyService(headers, tc.Method, tc.Target);
+    assert.deepEqual(result, tc.Accept ? {issuer,subject:'collector'} : null, tc.Name);
+    assert.equal(await check(user), null, tc.Name);
+    assert.equal(await check.verifyService({...headers,...user},tc.Method,tc.Target), null, tc.Name);
   }
 });

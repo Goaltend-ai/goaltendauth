@@ -35,20 +35,35 @@ export function verifier(env, request = fetch) {
       return Response.json({keys});
     }
   });
-  return async function verify(headers) {
-    const token = headers['x-goaltend-identity'];
+  async function check(headers, service, method, path) {
+    const human = 'x-goaltend-identity', machine = 'x-goaltend-service-identity';
+    if (!headers || (service ? human : machine) in headers) return null;
+    const token = headers[service ? machine : human];
     if (!present(token) || token.length > 8192 || token.includes(',')) return null;
     try {
       const {protectedHeader:h, payload:p} = await jwtVerify(token, keys, {
-        algorithms:['EdDSA'], issuer, audience, requiredClaims:['iat','exp','sub','email','kid']
+        algorithms:['EdDSA'], issuer, audience, requiredClaims:['iat','exp','sub','kid']
       });
-      if (h.typ !== 'JWT' || !present(h.kid) || h.kid !== p.kid || 'jwk' in h || 'jku' in h || 'x5u' in h ||
-          p.aud !== audience || !present(p.sub) || !present(p.email) ||
+      if (h.typ !== (service ? 'goaltend-service+jwt' : 'JWT') || !present(h.kid) || h.kid !== p.kid || 'jwk' in h || 'jku' in h || 'x5u' in h ||
+          p.aud !== audience || !present(p.sub) ||
           !Number.isSafeInteger(p.iat) || !Number.isSafeInteger(p.exp) ||
           p.exp - p.iat !== 60 || p.iat > Math.floor(Date.now()/1000)) return null;
+      if (service) {
+        if (p.principal_type !== 'machine' || 'email' in p || p.method !== method || p.path !== path) return null;
+        return {issuer, subject:p.sub};
+      }
+      if ('principal_type' in p || !present(p.email)) return null;
       return {issuer, subject:p.sub,email:p.email};
     } catch {
       return null;
     }
+  }
+  const verify = headers => check(headers, false);
+  verify.verifyService = async (headers, method, rawTarget) => {
+    if (!['GET','POST'].includes(method) || typeof rawTarget !== 'string') return null;
+    const path = rawTarget.split('?',1)[0];
+    if (path.length > 200 || !/^(\/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)+$/.test(path)) return null;
+    return check(headers, true, method, path);
   };
+  return verify;
 }

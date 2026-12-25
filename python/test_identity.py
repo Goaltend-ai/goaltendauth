@@ -35,10 +35,30 @@ class TestIdentity(unittest.TestCase):
         for case in SUITE["Cases"]:
             with self.subTest(case=case["Name"]):
                 fetch.return_value = jwks(case["KeyCount"])
+                machine = HTTPMessage()
+                machine["X-Goaltend-Service-Identity"] = case["Token"]
+                self.assertIsNone(Verifier(ENV).verify_service(machine, "POST", "/metrics"))
                 expected = case["Expected"]
                 self.assertEqual(Verifier(ENV).verify(headers(case)),
                                  (expected["Issuer"], expected["Subject"], expected["Email"])
                                  if case["Accept"] else None)
+
+    @patch("goaltend_identity._fetch")
+    def test_service_vectors(self, fetch):
+        suite = json.loads((Path(__file__).resolve().parents[1] / "testdata/service.json").read_bytes())
+        self.assertEqual(suite["Now"], SUITE["Now"])
+        for case in suite["Cases"]:
+            with self.subTest(case=case["Name"]):
+                fetch.return_value = json.dumps({"keys": suite["Keys"][:case["KeyCount"]]}).encode()
+                verifier = Verifier(ENV)
+                machine = HTTPMessage()
+                machine["X-Goaltend-Service-Identity"] = case["Token"]
+                args = (machine, case["Method"], case["Target"])
+                self.assertEqual(verifier.verify_service(*args),
+                                 (ENV["GOALTEND_IDENTITY_ISSUER"], "collector") if case["Accept"] else None)
+                self.assertIsNone(verifier.verify(headers(case)))
+                machine["X-Goaltend-Identity"] = case["Token"]
+                self.assertIsNone(verifier.verify_service(*args))
 
     @patch("goaltend_identity.time.monotonic")
     @patch("goaltend_identity._fetch")
