@@ -116,3 +116,29 @@ class TestIdentity(unittest.TestCase):
             self.assertTrue(refresh.result())
             self.assertTrue(waiter.result())
         self.assertEqual(fetch.call_count, 2)
+
+
+class TestProtected(unittest.TestCase):
+    def test_dispatch(self):
+        from unittest.mock import Mock
+        verifier = Verifier(ENV)
+        path = "/_goaltend/identity-check"
+        probe = ("issuer", "urn:goaltend:identity-check", "check@example.invalid")
+        user = ("issuer", "member", "member@example.invalid")
+        for identity, target, status, method in [
+            (probe, path, 204, "GET"), (probe, path, 401, "POST"),
+            (user, path, 401, "GET"), (probe, "/", 401, "GET"),
+            (None, "/", 401, "GET"), (user, "/", 200, "GET")
+        ]:
+            handler = Mock()
+            request = Mock(path=target, command=method)
+            with patch.object(verifier, "_verify", return_value=identity):
+                verifier.protect(handler)(request)
+                if identity == probe:
+                    self.assertIsNone(verifier.verify(request.headers))
+            if status == 200:
+                handler.assert_called_once_with(request, user)
+            else:
+                handler.assert_not_called()
+                request.send_response.assert_called_once_with(status)
+                request.end_headers.assert_called_once()

@@ -58,7 +58,18 @@ export function verifier(env, request = fetch) {
       return null;
     }
   }
-  const verify = headers => check(headers, false);
+  const probe = 'urn:goaltend:identity-check';
+  const verify = async headers => {
+    const user = await check(headers, false);
+    return user?.subject === probe ? null : user;
+  };
+  verify.protect = next => async (req, res) => {
+    const user = await check(req.headers, false);
+    const reserved = req.url.split('?', 1)[0] === '/_goaltend/identity-check';
+    if (user && !reserved && user.subject !== probe) return next(req, res, user);
+    res.statusCode = reserved && req.method === 'GET' && user?.subject === probe ? 204 : 401;
+    res.end();
+  };
   verify.verifyService = async (headers, method, rawTarget) => {
     if (!['GET','POST'].includes(method) || typeof rawTarget !== 'string') return null;
     const path = rawTarget.split('?',1)[0];

@@ -120,3 +120,23 @@ that host. Do not use the host name supplied in a report for authorization.
 
 The three suites consume `testdata/service.json`. To replace the public
 fixtures, run `GENERATE_SERVICE_FIXTURES=1 go test -run '^TestServiceVectors$'`.
+
+## Protect user routes and answer deployment checks
+
+Mount the protected handler at the root before dispatching private routes.
+Give health checks a separate exact path. Mount machine routes separately
+with their service verifier. Keep authorization checks in the application.
+
+- Go applications can use `mux.Handle("/", verifier.Protect(handleUser))`.
+  The handler receives the response writer, request and verified Identity.
+- Node HTTP servers can use `http.createServer(verify.protect(handleUser))`.
+  The handler receives the request, response and verified user.
+- Python BaseHTTPRequestHandler subclasses can decorate each private method
+  with `@verifier.protect`. The method receives self and the verified
+  (issuer, subject, email) tuple. Include do_GET for the deployment check.
+
+The wrapper answers GET `/_goaltend/identity-check` with 204 only for a verified
+`urn:goaltend:identity-check` subject. Other callers of that endpoint get 401.
+The reserved subject cannot enter the private handler or be returned by
+the ordinary user verifier. A successful check covers this handler only.
+Test all other routes, including upgrades and alternate methods.

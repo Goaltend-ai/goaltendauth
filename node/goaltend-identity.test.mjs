@@ -88,3 +88,23 @@ test('shared machine vectors and distinct identity types', async t => {
     assert.equal(await check.verifyService({...headers,...user},tc.Method,tc.Target), null, tc.Name);
   }
 });
+
+test('protected handler isolates deployment checks',async()=>{
+  const verify=verifier(env,async()=>Response.json({keys:[root]}));
+  const check='/_goaltend/identity-check';
+  const probe=await assertion({sub:'urn:goaltend:identity-check'});
+  const member=await assertion();
+  assert.equal(await verify(probe),null);
+  const handler=verify.protect((req,res,user)=>{
+    assert.equal(user.subject,'member');
+    res.statusCode=200;
+  });
+  for (const [headers,url,expected,method='GET'] of [
+    [probe,check,204],[probe,check,401,'POST'],[member,check,401],
+    [probe,'/',401],[{},'/',401],[member,'/',200]
+  ]){
+    const res={end(){}};
+    await handler({headers,url,method},res);
+    assert.equal(res.statusCode,expected);
+  }
+});

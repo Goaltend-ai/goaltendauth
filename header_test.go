@@ -283,3 +283,45 @@ func TestHeaderCacheDuringPortalOutage(t *testing.T) {
 		t.Fatal("expired key remained usable during outage")
 	}
 }
+
+func TestProtect(t *testing.T) {
+	k := headerKey(t)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{headerJWK(k)}})
+	}))
+	defer server.Close()
+	v, err := NewVerifier(server.URL, "app", "production", server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := v.Protect(func(w http.ResponseWriter, r *http.Request, id Identity) {
+		if id.Subject != "member" {
+			t.Error("unexpected user")
+		}
+		w.WriteHeader(200)
+	})
+	for _, tc := range []struct {
+		subject, path, method string
+		want                  int
+	}{
+		{"member", "/", "GET", 200}, {"", "/", "GET", 401}, {probeSubject, checkPath, "GET", 204},
+		{probeSubject, "/", "GET", 401}, {"member", checkPath, "GET", 401}, {probeSubject, checkPath, "POST", 401},
+	} {
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		if tc.subject != "" {
+			token, err := testAssertion(k, server.URL, "app/production", tc.subject, "member@example.com", time.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("X-Goaltend-Identity", token)
+			if _, err = v.Verify(req); tc.subject == probeSubject && err == nil {
+				t.Error("probe returned as person")
+			}
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != tc.want {
+			t.Error(tc, rec.Code)
+		}
+	}
+}

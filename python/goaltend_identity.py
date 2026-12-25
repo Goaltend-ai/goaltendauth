@@ -25,6 +25,9 @@ def _fetch(origin):
         connection.close()
 
 
+_PROBE = "urn:goaltend:identity-check"
+
+
 class Verifier:
     def __init__(self, env):
         issuer = env.get("GOALTEND_IDENTITY_ISSUER", "")
@@ -85,7 +88,21 @@ class Verifier:
 
     def verify(self, headers):
         """Accept HTTPMessage headers. Return (issuer, subject, email) or None."""
-        return self._verify(headers, False)
+        user = self._verify(headers, False)
+        return user if user and user[1] != _PROBE else None
+
+    def protect(self, handler):
+        """Wrap a BaseHTTPRequestHandler method taking (request, identity)."""
+        def protected(request):
+            user = self._verify(request.headers, False)
+            reserved = request.path.partition("?")[0] == "/_goaltend/identity-check"
+            if user and not reserved and user[1] != _PROBE:
+                return handler(request, user)
+            ok = reserved and request.command == "GET" and user and user[1] == _PROBE
+            request.send_response(204 if ok else 401)
+            request.send_header("Content-Length", "0")
+            request.end_headers()
+        return protected
 
     def verify_service(self, headers, method, raw_target):
         """Return (issuer, machine subject) or None, using the original HTTP target."""

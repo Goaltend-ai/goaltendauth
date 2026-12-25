@@ -58,6 +58,14 @@ func NewVerifier(issuer, appID, environment string, client *http.Client) (*Verif
 // Verify authenticates exactly one X-Goaltend-Identity assertion.
 // Callers must deny access on error, even if a plain email header is present.
 func (v *Verifier) Verify(r *http.Request) (Identity, error) {
+	id, err := v.verifyUser(r)
+	if id.Subject == probeSubject {
+		return Identity{}, errAssertion
+	}
+	return id, err
+}
+
+func (v *Verifier) verifyUser(r *http.Request) (Identity, error) {
 	c, err := v.verify(r, "X-Goaltend-Identity", "X-Goaltend-Service-Identity", "JWT")
 	var email string
 	if err != nil || c.Principal != nil || json.Unmarshal(c.Email, &email) != nil || strings.TrimSpace(email) == "" {
